@@ -256,6 +256,7 @@ This is especially important when working with UTF-8 text where byte and Java ch
 - Create separate `Scanner` (scratch space) instances for each thread
 - `Database` instances are thread-safe for scanning
 - Always use try-with-resources or explicitly call `close()` on `Scanner` and `Database` instances
+- The high-level wrapper uses Hyperscan's default miscellaneous allocator (`malloc`/`free`) for validation and serialization. Custom miscellaneous allocators configured through the low-level JNI API are not supported by these wrapper operations; their returned buffers require the matching custom deallocator.
 
 ### Callback Handlers and Byte-Oriented Scanning
 

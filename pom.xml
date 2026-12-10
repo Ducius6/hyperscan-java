@@ -158,6 +158,18 @@
         <version>3.6.0</version>
         <executions>
           <execution>
+            <id>native-ownership-tests</id>
+            <phase>test</phase>
+            <goals><goal>test</goal></goals>
+            <configuration>
+              <reuseForks>false</reuseForks>
+              <includes>
+                <include>**/NativeMemoryOwnershipTest.java</include>
+                <include>**/ScannerScratchOwnershipTest.java</include>
+              </includes>
+            </configuration>
+          </execution>
+          <execution>
             <id>allocator-tests</id>
             <phase>test</phase>
             <goals>
@@ -181,6 +193,8 @@
               </includes>
               <excludes>
                 <exclude>**/DeallocationTest.java</exclude>
+                <exclude>**/NativeMemoryOwnershipTest.java</exclude>
+                <exclude>**/ScannerScratchOwnershipTest.java</exclude>
               </excludes>
             </configuration>
           </execution>
@@ -208,6 +222,18 @@
     </plugins>
   </build>
   <dependencies>
+    <dependency>
+      <groupId>net.java.dev.jna</groupId>
+      <artifactId>jna</artifactId>
+      <version>5.18.1</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.mockito</groupId>
+      <artifactId>mockito-core</artifactId>
+      <version>5.20.0</version>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>com.gliwka.hyperscan</groupId>
       <artifactId>native</artifactId>

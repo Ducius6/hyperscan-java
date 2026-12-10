@@ -3,6 +3,7 @@ package com.gliwka.hyperscan.wrapper;
 import com.gliwka.hyperscan.jni.hs_compile_error_t;
 import com.gliwka.hyperscan.jni.hs_expr_info_t;
 import lombok.*;
+import org.bytedeco.javacpp.Pointer;
 
 import java.util.EnumSet;
 
@@ -109,7 +110,9 @@ public class Expression {
      * @return ValidationResult object containing validation status and error message if invalid
      */
     public ValidationResult validate() {
-        try(hs_expr_info_t info = new hs_expr_info_t(); hs_compile_error_t error = new hs_compile_error_t()) {
+        hs_expr_info_t info = new hs_expr_info_t((Pointer) null);
+        hs_compile_error_t error = new hs_compile_error_t((Pointer) null);
+        try {
             int hsResult = hs_expression_info(this.expression, getFlagBits(), info, error);
 
             if(hsResult != 0) {
@@ -119,7 +122,9 @@ public class Expression {
             else {
                 return new ValidationResult(true);
             }
-
+        } finally {
+            NativeMemory.free(info);
+            hs_free_compile_error(error);
         }
     }
 

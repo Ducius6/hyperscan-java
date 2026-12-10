@@ -33,7 +33,6 @@ public class Database implements Closeable {
     private Database(NativeDatabase database, List<Expression> expressions) {
         this.database = database;
         this.expressionCount = expressions.size();
-        database.registerDeallocator();
 
         boolean hasIds = expressions.get(0).getId() != null;
 
@@ -96,10 +95,10 @@ public class Database implements Closeable {
     public static Database compile(List<Expression> expressions) throws CompileErrorException {
         try (
                 NativeExpressionCollection nativeExpressions = new NativeExpressionCollection(expressions);
-                hs_compile_error_t errorT = new hs_compile_error_t();
                 PointerPointer<NativeDatabase> database = new PointerPointer<>(1);
-                PointerPointer<hs_compile_error_t> error = new PointerPointer<>(errorT)
+                PointerPointer<hs_compile_error_t> error = new PointerPointer<>(1)
         ) {
+            error.put(0, (Pointer) null);
 
             int hsError = hs_compile_multi(
                     nativeExpressions.getExpressionsBytes(),
@@ -111,9 +110,22 @@ public class Database implements Closeable {
                     database,
                     error);
 
-            handleErrors(hsError, error.get(hs_compile_error_t.class), expressions);
+            try {
+                handleErrors(hsError, error.get(hs_compile_error_t.class), expressions);
+                return takeOwnership(database.get(NativeDatabase.class), expressions);
+            } finally {
+                hs_free_compile_error(error.get(hs_compile_error_t.class));
+            }
+        }
+    }
 
-            return new Database(database.get(NativeDatabase.class), expressions);
+    private static Database takeOwnership(NativeDatabase database, List<Expression> expressions) {
+        database.registerDeallocator();
+        try {
+            return new Database(database, expressions);
+        } catch (RuntimeException | Error failure) {
+            database.close();
+            throw failure;
         }
     }
 
@@ -197,25 +209,29 @@ public class Database implements Closeable {
         expressionsDataOut.flush();
 
         // Serialize the database into a contiguous native memory block
-        try (BytePointer bytePointer = new BytePointer(1); SizeTPointer size = new SizeTPointer(1)) {
-            int hsError = hs_serialize_database(database, bytePointer, size);
+        try (BytePointer bytePointer = new BytePointer((Pointer) null); SizeTPointer size = new SizeTPointer(1)) {
+            try {
+                int hsError = hs_serialize_database(database, bytePointer, size);
 
-            if (hsError != 0) {
-                throw HyperscanException.hsErrorToException(hsError);
+                if (hsError != 0) {
+                    throw HyperscanException.hsErrorToException(hsError);
+                }
+
+                int length = (int) size.get();
+
+                // Write the native memory to the output stream.
+                // We could just load all the native memory onto the heap but that would double our memory usage.
+                // Instead we copy small blocks at a time
+                ByteBuffer buffer = bytePointer.capacity(length).asBuffer();
+
+                DataOutputStream databaseDataOut = new DataOutputStream(databaseOut);
+                databaseDataOut.writeInt(length);
+                // Neither DataOutputStream nor WritableByteChannel buffer so we can intermix usage.
+                Channels.newChannel(databaseDataOut).write(buffer);
+                databaseDataOut.flush();
+            } finally {
+                NativeMemory.free(bytePointer);
             }
-
-            int length = (int) size.get();
-
-            // Write the native memory to the output stream.
-            // We could just load all the native memory onto the heap but that would double our memory usage.
-            // Instead we copy small blocks at a time
-            ByteBuffer buffer = bytePointer.capacity(length).asBuffer();
-
-            DataOutputStream databaseDataOut = new DataOutputStream(databaseOut);
-            databaseDataOut.writeInt(length);
-            // Neither DataOutputStream nor WritableByteChannel buffer so we can intermix usage.
-            Channels.newChannel(databaseDataOut).write(buffer);
-            databaseDataOut.flush();
         }
     }
 
@@ -269,19 +285,18 @@ public class Database implements Closeable {
         DataInputStream databaseDataIn = new DataInputStream(databaseIn);
         int length = databaseDataIn.readInt();
         byte[] bytes = new byte[(int) length];
+        try (BytePointer bytePointer = new BytePointer(length)) {
+            databaseDataIn.readFully(bytes);
+            bytePointer.put(bytes);
 
-        BytePointer bytePointer = new BytePointer(length);
-        databaseDataIn.readFully(bytes);
-        bytePointer.put(bytes);
+            NativeDatabase database = new NativeDatabase();
+            int hsError = hs_deserialize_database(bytePointer, length, database);
+            if (hsError != 0) {
+                throw HyperscanException.hsErrorToException(hsError);
+            }
 
-        NativeDatabase database = new NativeDatabase();
-
-        int hsError = hs_deserialize_database(bytePointer, length, database);
-        if (hsError != 0) {
-            throw HyperscanException.hsErrorToException(hsError);
+            return takeOwnership(database, expressions);
         }
-
-        return new Database(database, expressions);
     }
 
     @Override

@@ -31,10 +31,25 @@ public class Scanner implements Closeable {
     private static final ThreadLocal<RawMatchEventHandler> activeCallback = new ThreadLocal<>();
 
     private static class NativeScratch extends hs_scratch_t {
-        void registerDeallocator() {
-            if (deallocator() != null) {
-                hs_scratch_t p = new hs_scratch_t(this);
-                deallocator(() -> hs_free_scratch(p));
+        private final ScratchDeallocator cleanup = new ScratchDeallocator();
+
+        NativeScratch() {
+            deallocator(cleanup::free);
+        }
+
+        void updateDeallocator() {
+            cleanup.update(this);
+        }
+
+        private static class ScratchDeallocator extends hs_scratch_t {
+            synchronized void update(NativeScratch scratch) {
+                // Copy only the raw address: a Pointer copy would retain its owner.
+                // hs_alloc_scratch may replace or clear this address, even on failure.
+                address = scratch.address();
+            }
+
+            synchronized void free() {
+                hs_free_scratch(this);
             }
         }
     }
@@ -95,7 +110,7 @@ public class Scanner implements Closeable {
 
         hs_database_t dbPointer = db.getDatabase();
         int hsError = hs_alloc_scratch(dbPointer, scratch);
-        scratch.registerDeallocator();
+        scratch.updateDeallocator();
 
         if(hsError != 0) {
             throw HyperscanException.hsErrorToException(hsError);
@@ -262,7 +277,7 @@ public class Scanner implements Closeable {
     @Override
     public void close() throws IOException {
         if(scratch != null) {
-            hs_free_scratch(scratch);
+            scratch.deallocate();
             scratch = null;
         }
     }
